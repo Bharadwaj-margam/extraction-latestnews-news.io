@@ -1,0 +1,17 @@
+# Sensitive Files / Secrets
+.env
+
+# Python Virtual Environments
+venv/
+ENV/
+env/
+
+# Python Cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Project outputs (so team members start fresh)
+output/raw_news.json
+output/processed_news.json
+output/processed_news.txt
