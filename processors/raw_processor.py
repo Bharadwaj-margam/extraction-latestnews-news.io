@@ -1,8 +1,12 @@
 import json
+import sys
 from pathlib import Path
 from datetime import datetime, timezone
 
 from collectors.newsdata_collector import fetch_news
+
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 
 
 def convert_news():
@@ -14,16 +18,17 @@ def convert_news():
 
     articles = response.get("results", [])
 
-    # Load existing processed article IDs
-    processed_path = Path(__file__).parent.parent / "output" / "processed_news.json"
+    # Load existing processed article IDs from all archived processed files
+    output_dir = Path(__file__).parent.parent / "output"
     processed_ids = set()
-    if processed_path.exists():
-        try:
-            with open(processed_path, "r", encoding="utf-8") as file:
-                existing_news = json.load(file)
-                processed_ids = {item.get("id") for item in existing_news if item.get("id")}
-        except Exception as e:
-            print(f"⚠️ Error reading existing processed news: {e}")
+    if output_dir.exists():
+        for file_path in output_dir.glob("processed_news_*.json"):
+            try:
+                with open(file_path, "r", encoding="utf-8") as file:
+                    existing_news = json.load(file)
+                    processed_ids.update(item.get("id") for item in existing_news if item.get("id"))
+            except Exception as e:
+                print(f"⚠️ Error reading existing processed news from {file_path.name}: {e}")
 
     # Filter out already processed articles
     new_articles = [art for art in articles if art.get("article_id") not in processed_ids]
@@ -86,11 +91,17 @@ def convert_news():
     output_dir = Path(__file__).parent.parent / "output"
     output_dir.mkdir(exist_ok=True)
 
-    with open(output_dir / "raw_news.json", "w", encoding="utf-8") as file:
+    if len(sys.argv) > 1:
+        timestamp_str = sys.argv[1]
+    else:
+        now = datetime.now()
+        timestamp_str = f"{now.day}-{now.month}-{str(now.year)[2:]}_{now.strftime('%H-%M')}"
 
+    # Save raw news (timestamped)
+    with open(output_dir / f"raw_news_{timestamp_str}.json", "w", encoding="utf-8") as file:
         json.dump(raw_news, file, indent=4, ensure_ascii=False)
 
-    print(f"✅ {len(raw_news)} new articles saved to output/raw_news.json")
+    print(f"✅ {len(raw_news)} new articles saved to output/raw_news_{timestamp_str}.json")
 
 
 if __name__ == "__main__":

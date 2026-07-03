@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import time
 from pathlib import Path
 from datetime import datetime
@@ -7,8 +8,11 @@ from datetime import datetime
 from dotenv import load_dotenv
 from google import genai
 from docx import Document  # type: ignore
-from typing import List
+from typing import List, Literal
 from pydantic import BaseModel
+
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 
 # ==========================
 # Pydantic Schemas for Structured Output
@@ -21,7 +25,7 @@ class LocationInfo(BaseModel):
 class ProcessedArticle(BaseModel):
     index: int
     processed_text: str
-    category: str
+    category: Literal["World", "Technology", "Finance", "Science", "Health", "Culture", "Breaking", "Politics"]
     people: List[str]
     location: LocationInfo
 
@@ -66,28 +70,50 @@ def load_tv9_persona():
 tv9_prompt = load_tv9_persona()
 
 print("✅ Loaded TV9 Persona DOCX")
+
+def clean_location_field(val):
+    if not val:
+        return ""
+    v = str(val).strip()
+    if v.lower() in ("unknown", "unknown city", "unknown state", "n/a", "none", "null", "not available", "not specified"):
+        return ""
+    return v
+
+if len(sys.argv) > 1:
+    timestamp_str = sys.argv[1]
+else:
+    now = datetime.now()
+    timestamp_str = f"{now.day}-{now.month}-{str(now.year)[2:]}_{now.strftime('%H-%M')}"
+
 # ==========================
 # Load Raw News and Existing Processed News
 # ==========================
 
-raw_path = Path(__file__).parent.parent / "output" / "raw_news.json"
+output_dir = Path(__file__).parent.parent / "output"
+raw_path = output_dir / f"raw_news_{timestamp_str}.json"
+
+if not raw_path.exists() and output_dir.exists():
+    raw_files = sorted(output_dir.glob("raw_news_*.json"), key=os.path.getmtime)
+    if raw_files:
+        raw_path = raw_files[-1]
 
 with open(raw_path, "r", encoding="utf-8") as file:
     raw_news = json.load(file)
 
-print(f"✅ Loaded {len(raw_news)} raw articles.")
-
-output_dir = Path(__file__).parent.parent / "output"
-output_path_json = output_dir / "processed_news.json"
-output_path_txt = output_dir / "processed_news.txt"
+print(f"✅ Loaded {len(raw_news)} raw articles from {raw_path.name}.")
 
 existing_processed_news = []
-if output_path_json.exists():
-    try:
-        with open(output_path_json, "r", encoding="utf-8") as file:
-            existing_processed_news = json.load(file)
-    except Exception as e:
-        print(f"⚠️ Error loading existing processed news: {e}")
+if output_dir.exists():
+    processed_files = sorted(output_dir.glob("processed_news_*.json"), key=os.path.getmtime)
+    available_files = [f for f in processed_files if timestamp_str not in f.name]
+    if available_files:
+        latest_file = available_files[-1]
+        try:
+            with open(latest_file, "r", encoding="utf-8") as file:
+                existing_processed_news = json.load(file)
+            print(f"✅ Loaded {len(existing_processed_news)} existing processed articles from {latest_file.name}.")
+        except Exception as e:
+            print(f"⚠️ Error loading existing processed news from {latest_file.name}: {e}")
 
 # ==========================
 # Process Articles in a Single Batch Call
@@ -115,6 +141,12 @@ else:
 
 Rewrite the following list of news articles according to the above persona. 
 Translate/rewrite the text to Telugu as described in the persona.
+
+For each article:
+- Extract the specific Indian city and state if they are explicitly mentioned in the article.
+- If the city or state is not explicitly mentioned, set it to an empty string ("") instead of "Unknown" or "N/A".
+- Classify the article strictly into one of these categories: "World", "Technology", "Finance", "Science", "Health", "Culture", "Breaking", "Politics".
+- If the article does not fit cleanly (e.g. Sports, Entertainment), categorize it under "Culture" or "World".
 
 Process each article independently, and return the output as a valid JSON array of objects in the same order as the input.
 
@@ -184,8 +216,8 @@ News Articles to Process:
                 "people": ai_data.get("people", []),
                 "timestamp": datetime.now().isoformat(),
                 "location": {
-                    "city": ai_data.get("location", {}).get("city", "") if ai_data.get("location") else "",
-                    "state": ai_data.get("location", {}).get("state", "") if ai_data.get("location") else ""
+                    "city": clean_location_field(ai_data.get("location", {}).get("city", "")) if ai_data.get("location") else "",
+                    "state": clean_location_field(ai_data.get("location", {}).get("state", "")) if ai_data.get("location") else ""
                 },
                 "url": article.get("article_url")
             }
@@ -204,8 +236,9 @@ News Articles to Process:
 # Save JSON and TXT
 # ==========================
 
-# Save JSON
-with open(output_path_json, "w", encoding="utf-8") as file:
+# Save JSON (timestamped)
+output_path_json_ts = output_dir / f"processed_news_{timestamp_str}.json"
+with open(output_path_json_ts, "w", encoding="utf-8") as file:
     json.dump(
         processed_news,
         file,
@@ -213,31 +246,38 @@ with open(output_path_json, "w", encoding="utf-8") as file:
         ensure_ascii=False
     )
 
-# Save TXT (Detailed Report Format)
-with open(output_path_txt, "w", encoding="utf-8") as file:
-    file.write("=" * 80 + "\n")
-    file.write("TV9 PERSONA PROCESSED NEWS REPORT\n")
-    file.write(f"Generated at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
-    file.write("=" * 80 + "\n\n")
+# Build TXT content
+txt_content = []
+txt_content.append("=" * 80 + "\n")
+txt_content.append("TV9 PERSONA PROCESSED NEWS REPORT\n")
+txt_content.append(f"Generated at: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n")
+txt_content.append("=" * 80 + "\n\n")
 
-    for idx, article in enumerate(processed_news, 1):
-        category = article.get("category") or "General"
-        city = article.get("location", {}).get("city") or ""
-        state = article.get("location", {}).get("state") or ""
-        location = f"{city}, {state}".strip(", ")
-        location_str = f" [{location}]" if location else ""
+for idx, article in enumerate(processed_news, 1):
+    category = article.get("category") or "General"
+    city = article.get("location", {}).get("city") or ""
+    state = article.get("location", {}).get("state") or ""
+    location = f"{city}, {state}".strip(", ")
+    location_str = f" [{location}]" if location else ""
 
-        file.write(f"{idx}. [{category}]{location_str}\n")
-        file.write("-" * 80 + "\n")
-        file.write(f"{article.get('processed_text', '')}\n\n")
-        file.write(f"Original Source: {article.get('source', 'Unknown')}\n")
-        if article.get("url"):
-            file.write(f"Link: {article.get('url')}\n")
-        file.write("=" * 80 + "\n\n")
+    txt_content.append(f"{idx}. [{category}]{location_str}\n")
+    txt_content.append("-" * 80 + "\n")
+    txt_content.append(f"{article.get('processed_text', '')}\n\n")
+    txt_content.append(f"Original Source: {article.get('source', 'Unknown')}\n")
+    if article.get("url"):
+        txt_content.append(f"Link: {article.get('url')}\n")
+    txt_content.append("=" * 80 + "\n\n")
+
+full_txt = "".join(txt_content)
+
+# Save TXT (timestamped)
+output_path_txt_ts = output_dir / f"processed_news_{timestamp_str}.txt"
+with open(output_path_txt_ts, "w", encoding="utf-8") as file:
+    file.write(full_txt)
 
 if len(raw_news) > 0:
     print(f"\n✅ Successfully processed {len(new_processed_news)} new articles. Total stored: {len(processed_news)}.")
 else:
     print(f"\n✅ No updates needed. Total articles maintained: {len(processed_news)}.")
-print("✅ Saved to output/processed_news.json")
-print("✅ Saved to output/processed_news.txt")
+print(f"✅ Saved to output/processed_news_{timestamp_str}.json")
+print(f"✅ Saved to output/processed_news_{timestamp_str}.txt")

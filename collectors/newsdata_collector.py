@@ -1,8 +1,12 @@
 import os
+import sys
 from pathlib import Path
 
 import requests
 from dotenv import load_dotenv
+
+sys.stdout.reconfigure(encoding='utf-8')
+sys.stderr.reconfigure(encoding='utf-8')
 
 # Load .env
 env_path = Path(__file__).parent.parent / ".env"
@@ -17,7 +21,8 @@ def fetch_news():
 
     params = {
         "apikey": API_KEY,
-        "language": "en"
+        "language": "en",
+        "country": "in"
     }
 
     response = requests.get(url, params=params)
